@@ -7,7 +7,7 @@ import java.util.Set;
 
 /** Turns the text typed into the desk into steps. Plain Java, no Minecraft code. */
 public final class Script {
-    public static final int MAX_LENGTH = 4000;
+    public static final int MAX_LENGTH = 12000;
 
     public enum Action { POWER, COLOR, RGB, EFFECT, PAN, TILT, MOVE, SIZE, LENGTH, WAIT, LOOP }
 

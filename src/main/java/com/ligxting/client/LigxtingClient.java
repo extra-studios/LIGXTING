@@ -35,7 +35,8 @@ public class LigxtingClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(ControlDeskBlock.OPEN_PACKET, (client, handler, buf, sender) -> {
             BlockPos pos = buf.readBlockPos();
             String source = buf.readString(Script.MAX_LENGTH);
-            client.execute(() -> client.setScreen(new DeskScreen(pos, source)));
+            int lights = buf.readVarInt();
+            client.execute(() -> client.setScreen(new DeskScreen(pos, source, lights)));
         });
         for (LightBlock block : Ligxting.LIGHTS) {
             ColorProviderRegistry.BLOCK.register((state, world, pos, tint) -> {

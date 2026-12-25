@@ -67,6 +67,16 @@ public class DeskBlockEntity extends BlockEntity {
         return null;
     }
 
+    /** Applies commands straight away, ignoring waits, so the joysticks can be seen working. */
+    public void preview(String commands) {
+        Script.Result result = check(commands);
+        if (result.error() != null) return;
+        stop();
+        for (Script.Step step : result.steps()) {
+            if (step.action() != Script.Action.WAIT && step.action() != Script.Action.LOOP) apply(step);
+        }
+    }
+
     public void stop() {
         running = false;
         markDirty();

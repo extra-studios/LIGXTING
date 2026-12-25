@@ -38,7 +38,7 @@ import net.minecraft.world.World;
 public class ControlDeskBlock extends Block implements BlockEntityProvider {
     public static final Identifier OPEN_PACKET = new Identifier(Ligxting.ID, "open_desk");
     public static final Identifier ACTION_PACKET = new Identifier(Ligxting.ID, "desk_action");
-    public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3;
+    public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3, PREVIEW = 4;
     private static final int LINK_RANGE = 128;
     /** Which desk each player is currently linking to. */
     private static final Map<UUID, GlobalPos> SELECTED = new HashMap<>();
@@ -80,6 +80,7 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
             PacketByteBuf buf = PacketByteBufs.create();
             buf.writeBlockPos(pos);
             buf.writeString(desk.getSource(), Script.MAX_LENGTH);
+            buf.writeVarInt(desk.prune());
             ServerPlayNetworking.send((ServerPlayerEntity) player, OPEN_PACKET, buf);
             return ActionResult.SUCCESS;
         }
@@ -134,6 +135,11 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
                 // Only accept changes from a player standing at a real desk.
                 if (player.isSpectator() || player.squaredDistanceTo(pos.toCenterPos()) > 64
                         || !(world.getBlockEntity(pos) instanceof DeskBlockEntity desk)) {
+                    return;
+                }
+                // Joystick previews move the lights without changing the saved program.
+                if (action == PREVIEW) {
+                    desk.preview(source);
                     return;
                 }
                 desk.setSource(source);
