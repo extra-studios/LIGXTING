@@ -95,6 +95,11 @@ public class BeamRenderer implements BlockEntityRenderer<LightBlockEntity> {
         matrices.translate(offsetX, 0, 0);
         matrices.multiply(rotation);
 
+        // Size and length set from the desk.
+        startRadius *= entity.size;
+        endRadius *= entity.size;
+        if (entity.length > 0) length = entity.length;
+
         float clipped = clip(entity, rotation, offsetX, length);
         float radius = startRadius + (endRadius - startRadius) * (clipped / length);
         float endAlpha = alpha * (1f - clipped / length);

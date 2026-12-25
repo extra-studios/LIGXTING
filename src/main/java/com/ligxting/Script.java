@@ -9,7 +9,7 @@ import java.util.Set;
 public final class Script {
     public static final int MAX_LENGTH = 4000;
 
-    public enum Action { POWER, COLOR, RGB, EFFECT, PAN, TILT, MOVE, WAIT, LOOP }
+    public enum Action { POWER, COLOR, RGB, EFFECT, PAN, TILT, MOVE, SIZE, LENGTH, WAIT, LOOP }
 
     public record Step(Action action, String target, int value) { }
 
@@ -78,6 +78,15 @@ public final class Script {
                     if (pan == null || tilt == null) return fail(i, "use aim PAN TILT, e.g. aim 90 45");
                     steps.add(new Step(Action.PAN, target, pan));
                     steps.add(new Step(Action.TILT, target, tilt));
+                } else if (w.length == 3 && w[1].equals("size")) {
+                    if (!w[2].matches("\\d(\\.\\d{1,2})?")) return fail(i, "size is 0.25 to 5");
+                    double size = Double.parseDouble(w[2]);
+                    if (size < 0.25 || size > 5) return fail(i, "size is 0.25 to 5");
+                    steps.add(new Step(Action.SIZE, target, (int) Math.round(size * 100)));
+                } else if (w.length == 3 && w[1].equals("length")) {
+                    int blocks = w[2].matches("\\d{1,2}") ? Integer.parseInt(w[2]) : 0;
+                    if (blocks < 1 || blocks > 64) return fail(i, "length is 1 to 64 blocks");
+                    steps.add(new Step(Action.LENGTH, target, blocks));
                 } else if (w.length == 3 && w[1].equals("move")) {
                     double seconds;
                     try {
@@ -92,7 +101,7 @@ public final class Script {
                     if (effect < 0) return fail(i, "effect is static, sweep, circle or rainbow");
                     steps.add(new Step(Action.EFFECT, target, effect));
                 } else {
-                    return fail(i, "use on, off, colour, effect, pan, tilt, aim or move");
+                    return fail(i, "use on, off, colour, effect, pan, tilt, aim, move, size or length");
                 }
             }
         }

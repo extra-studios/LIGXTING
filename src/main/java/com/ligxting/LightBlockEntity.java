@@ -17,6 +17,10 @@ public class LightBlockEntity extends BlockEntity {
     public float pan;
     public float tilt;
     public int moveTicks = 20;
+    /** Beam width multiplier. */
+    public float size = 1f;
+    /** Beam length in blocks, or 0 for the light's normal length. */
+    public int length;
 
     // Client only: where the current movement started.
     private float fromPan;
@@ -60,6 +64,9 @@ public class LightBlockEntity extends BlockEntity {
         tilt = nbt.getFloat("tilt");
         moveTicks = nbt.contains("move") ? nbt.getInt("move") : 20;
 
+        size = nbt.contains("size") ? nbt.getFloat("size") : 1f;
+        length = nbt.getInt("length");
+
         if (!client) return;
         if (pan != targetPan || tilt != targetTilt) {
             fromPan = oldPan;
@@ -79,6 +86,8 @@ public class LightBlockEntity extends BlockEntity {
         nbt.putFloat("pan", pan);
         nbt.putFloat("tilt", tilt);
         nbt.putInt("move", moveTicks);
+        nbt.putFloat("size", size);
+        nbt.putInt("length", length);
     }
 
     @Override

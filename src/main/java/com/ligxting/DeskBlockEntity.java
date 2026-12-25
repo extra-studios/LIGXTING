@@ -153,6 +153,8 @@ public class DeskBlockEntity extends BlockEntity {
                     changed = state.with(LightBlock.MODE, 0);
                 }
                 case MOVE -> light.moveTicks = step.value();
+                case SIZE -> light.size = step.value() / 100f;
+                case LENGTH -> light.length = step.value();
                 default -> { }
             }
             if (changed != state) world.setBlockState(p, changed, Block.NOTIFY_LISTENERS);
