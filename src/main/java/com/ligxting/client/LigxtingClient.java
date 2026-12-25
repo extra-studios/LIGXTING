@@ -1,14 +1,18 @@
 package com.ligxting.client;
 
+import com.ligxting.ControlDeskBlock;
 import com.ligxting.LightBlock;
+import com.ligxting.Script;
 import com.ligxting.Ligxting;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.ColorProviderRegistry;
 import net.minecraft.block.Block;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.block.entity.BlockEntityRendererFactories;
 import net.minecraft.util.DyeColor;
+import net.minecraft.util.math.BlockPos;
 
 public class LigxtingClient implements ClientModInitializer {
     /** Bright stage colours, in DyeColor order. */
@@ -27,6 +31,11 @@ public class LigxtingClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        ClientPlayNetworking.registerGlobalReceiver(ControlDeskBlock.OPEN_PACKET, (client, handler, buf, sender) -> {
+            BlockPos pos = buf.readBlockPos();
+            String source = buf.readString(Script.MAX_LENGTH);
+            client.execute(() -> client.setScreen(new DeskScreen(pos, source)));
+        });
         for (LightBlock block : Ligxting.LIGHTS) {
             ColorProviderRegistry.BLOCK.register((state, world, pos, tint) -> {
                 int c = rgb(state.get(LightBlock.COLOR));

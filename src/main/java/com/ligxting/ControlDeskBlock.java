@@ -1,6 +1,15 @@
 package com.ligxting;
 
 import java.util.List;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.block.BlockEntityProvider;
+import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.block.entity.BlockEntityTicker;
+import net.minecraft.block.entity.BlockEntityType;
+import net.minecraft.network.PacketByteBuf;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.Identifier;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.entity.player.PlayerEntity;
@@ -21,7 +30,10 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 /** Controls every Ligxting light within 16 blocks (8 up and down). */
-public class ControlDeskBlock extends Block {
+public class ControlDeskBlock extends Block implements BlockEntityProvider {
+    public static final Identifier OPEN_PACKET = new Identifier(Ligxting.ID, "open_desk");
+    public static final Identifier ACTION_PACKET = new Identifier(Ligxting.ID, "desk_action");
+    public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3;
     public static final DirectionProperty FACING = Properties.HORIZONTAL_FACING;
 
     public ControlDeskBlock(Settings settings) {
@@ -45,28 +57,76 @@ public class ControlDeskBlock extends Block {
         ItemStack stack = player.getStackInHand(hand);
         if (!stack.isEmpty() && !(stack.getItem() instanceof DyeItem)) return ActionResult.PASS;
         if (world.isClient) return ActionResult.SUCCESS;
+        if (!(world.getBlockEntity(pos) instanceof DeskBlockEntity desk)) return ActionResult.PASS;
 
-        List<BlockPos> lights = BlockPos.stream(pos.add(-16, -8, -16), pos.add(16, 8, 16))
-                .filter(p -> world.getBlockState(p).getBlock() instanceof LightBlock)
-                .map(BlockPos::toImmutable)
-                .toList();
-        boolean anyLit = lights.stream().anyMatch(p -> world.getBlockState(p).get(LightBlock.LIT));
+        // Empty hand opens the programming screen.
+        if (stack.isEmpty() && !player.isSneaking()) {
+            PacketByteBuf buf = PacketByteBufs.create();
+            buf.writeBlockPos(pos);
+            buf.writeString(desk.getSource(), Script.MAX_LENGTH);
+            ServerPlayNetworking.send((ServerPlayerEntity) player, OPEN_PACKET, buf);
+            return ActionResult.SUCCESS;
+        }
+
+        List<BlockPos> lights = desk.findLights();
         int mode = lights.isEmpty() ? 0 : (world.getBlockState(lights.get(0)).get(LightBlock.MODE) + 1) % 4;
-
         for (BlockPos p : lights) {
             BlockState light = world.getBlockState(p);
             if (stack.getItem() instanceof DyeItem dye) {
                 light = light.with(LightBlock.COLOR, dye.getColor());
-            } else if (player.isSneaking()) {
-                light = light.with(LightBlock.MODE, mode);
             } else {
-                light = light.with(LightBlock.LIT, !anyLit);
+                light = light.with(LightBlock.MODE, mode);
             }
             world.setBlockState(p, light, Block.NOTIFY_LISTENERS);
         }
         world.playSound(null, pos, SoundEvents.BLOCK_LEVER_CLICK, SoundCategory.BLOCKS, 0.5f, 0.8f);
         player.sendMessage(Text.literal("Desk updated " + lights.size() + " lights"), true);
         return ActionResult.SUCCESS;
+    }
+
+    /** Handles the buttons of the programming screen. Called once at start-up. */
+    public static void registerPackets() {
+        ServerPlayNetworking.registerGlobalReceiver(ACTION_PACKET, (server, player, handler, buf, sender) -> {
+            BlockPos pos = buf.readBlockPos();
+            int action = buf.readByte();
+            String source = buf.readString(Script.MAX_LENGTH);
+            server.execute(() -> {
+                World world = player.getWorld();
+                // Only accept changes from a player standing at a real desk.
+                if (player.isSpectator() || player.squaredDistanceTo(pos.toCenterPos()) > 64
+                        || !(world.getBlockEntity(pos) instanceof DeskBlockEntity desk)) {
+                    return;
+                }
+                desk.setSource(source);
+                if (action == RUN) {
+                    String error = desk.run();
+                    if (error != null) player.sendMessage(Text.literal(error), false);
+                } else if (action == STOP) {
+                    desk.stop();
+                } else if (action == TOGGLE) {
+                    desk.stop();
+                    List<BlockPos> lights = desk.findLights();
+                    boolean anyLit = lights.stream()
+                            .anyMatch(p -> world.getBlockState(p).get(LightBlock.LIT));
+                    for (BlockPos p : lights) {
+                        world.setBlockState(p, world.getBlockState(p).with(LightBlock.LIT, !anyLit),
+                                Block.NOTIFY_LISTENERS);
+                    }
+                }
+            });
+        });
+    }
+
+    @Override
+    public BlockEntity createBlockEntity(BlockPos pos, BlockState state) {
+        return new DeskBlockEntity(pos, state);
+    }
+
+    @Override
+    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(World world, BlockState state,
+                                                                  BlockEntityType<T> type) {
+        if (world.isClient || type != Ligxting.DESK_ENTITY) return null;
+        return (w, p, s, entity) -> ((DeskBlockEntity) entity).tick();
     }
 
     @Override

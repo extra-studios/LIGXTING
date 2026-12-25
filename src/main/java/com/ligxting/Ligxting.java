@@ -29,6 +29,7 @@ public class Ligxting implements ModInitializer {
     private static final List<Block> ALL = new ArrayList<>();
     public static Block TRUSS;
     public static BlockEntityType<LightBlockEntity> LIGHT_ENTITY;
+    public static BlockEntityType<DeskBlockEntity> DESK_ENTITY;
 
     private static AbstractBlock.Settings settings() {
         return AbstractBlock.Settings.create().strength(1.0f).sounds(BlockSoundGroup.METAL).nonOpaque();
@@ -48,7 +49,10 @@ public class Ligxting implements ModInitializer {
             LIGHTS.add(register(f.id, new LightBlock(f,
                     settings().luminance(s -> s.get(LightBlock.LIT) ? f.luminance : 0))));
         }
-        register("control_desk", new ControlDeskBlock(settings()));
+        Block desk = register("control_desk", new ControlDeskBlock(settings()));
+        DESK_ENTITY = Registry.register(Registries.BLOCK_ENTITY_TYPE, new Identifier(ID, "desk"),
+                FabricBlockEntityTypeBuilder.create(DeskBlockEntity::new, desk).build());
+        ControlDeskBlock.registerPackets();
         TRUSS = register("truss", new Block(settings()) {
             @Override
             public List<ItemStack> getDroppedStacks(BlockState state, LootContextParameterSet.Builder builder) {
