@@ -1,0 +1,1 @@
+{"variants":{"facing=up":{"model":"ligxting:block/fresnel"},"facing=down":{"model":"ligxting:block/fresnel","x":180},"facing=north":{"model":"ligxting:block/fresnel","x":90},"facing=south":{"model":"ligxting:block/fresnel","x":90,"y":180},"facing=east":{"model":"ligxting:block/fresnel","x":90,"y":90},"facing=west":{"model":"ligxting:block/fresnel","x":90,"y":270}}}

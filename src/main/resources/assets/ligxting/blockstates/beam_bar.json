@@ -1,0 +1,1 @@
+{"variants":{"facing=up":{"model":"ligxting:block/beam_bar"},"facing=down":{"model":"ligxting:block/beam_bar","x":180},"facing=north":{"model":"ligxting:block/beam_bar","x":90},"facing=south":{"model":"ligxting:block/beam_bar","x":90,"y":180},"facing=east":{"model":"ligxting:block/beam_bar","x":90,"y":90},"facing=west":{"model":"ligxting:block/beam_bar","x":90,"y":270}}}
