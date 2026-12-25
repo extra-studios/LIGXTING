@@ -9,7 +9,7 @@ import java.util.Set;
 public final class Script {
     public static final int MAX_LENGTH = 4000;
 
-    public enum Action { POWER, COLOR, EFFECT, WAIT, LOOP }
+    public enum Action { POWER, COLOR, RGB, EFFECT, PAN, TILT, MOVE, WAIT, LOOP }
 
     public record Step(Action action, String target, int value) { }
 
@@ -52,25 +52,58 @@ public final class Script {
                 waits = true;
             } else {
                 String target = w[0];
-                if (!target.equals("all") && !lights.contains(target)) {
+                if (!target.equals("all") && !lights.contains(target)
+                        && !target.matches("\\d{1,3}(-\\d{1,3})?")) {
                     return fail(i, "unknown light or command '" + target + "'");
                 }
                 if (w.length == 2 && (w[1].equals("on") || w[1].equals("off"))) {
                     steps.add(new Step(Action.POWER, target, w[1].equals("on") ? 1 : 0));
                 } else if (w.length == 3 && (w[1].equals("color") || w[1].equals("colour"))) {
                     int color = COLORS.indexOf(w[2]);
-                    if (color < 0) return fail(i, "unknown colour '" + w[2] + "'");
-                    steps.add(new Step(Action.COLOR, target, color));
+                    if (w[2].matches("#[0-9a-f]{6}")) {
+                        steps.add(new Step(Action.RGB, target, Integer.parseInt(w[2].substring(1), 16)));
+                    } else if (color >= 0) {
+                        steps.add(new Step(Action.COLOR, target, color));
+                    } else {
+                        return fail(i, "use a dye name or #rrggbb, not '" + w[2] + "'");
+                    }
+                } else if (w.length == 3 && (w[1].equals("pan") || w[1].equals("tilt"))) {
+                    boolean pan = w[1].equals("pan");
+                    Integer angle = angle(w[2], pan ? 360 : 135);
+                    if (angle == null) return fail(i, pan ? "pan is -360 to 360" : "tilt is -135 to 135");
+                    steps.add(new Step(pan ? Action.PAN : Action.TILT, target, angle));
+                } else if (w.length == 4 && w[1].equals("aim")) {
+                    Integer pan = angle(w[2], 360);
+                    Integer tilt = angle(w[3], 135);
+                    if (pan == null || tilt == null) return fail(i, "use aim PAN TILT, e.g. aim 90 45");
+                    steps.add(new Step(Action.PAN, target, pan));
+                    steps.add(new Step(Action.TILT, target, tilt));
+                } else if (w.length == 3 && w[1].equals("move")) {
+                    double seconds;
+                    try {
+                        seconds = Double.parseDouble(w[2]);
+                    } catch (NumberFormatException e) {
+                        return fail(i, "move needs a number of seconds");
+                    }
+                    if (!(seconds >= 0 && seconds <= 60)) return fail(i, "move must be 0 to 60");
+                    steps.add(new Step(Action.MOVE, target, (int) Math.round(seconds * 20)));
                 } else if (w.length == 3 && w[1].equals("effect")) {
                     int effect = EFFECTS.indexOf(w[2]);
                     if (effect < 0) return fail(i, "effect is static, sweep, circle or rainbow");
                     steps.add(new Step(Action.EFFECT, target, effect));
                 } else {
-                    return fail(i, "use on, off, colour NAME or effect NAME");
+                    return fail(i, "use on, off, colour, effect, pan, tilt, aim or move");
                 }
             }
         }
         return new Result(steps, null);
+    }
+
+    /** A whole number of degrees from -limit to limit, or null. */
+    private static Integer angle(String word, int limit) {
+        if (!word.matches("-?\\d{1,3}")) return null;
+        int value = Integer.parseInt(word);
+        return Math.abs(value) <= limit ? value : null;
     }
 
     private static Result fail(int index, String why) {

@@ -71,11 +71,8 @@ public class Ligxting implements ModInitializer {
             }
         });
 
-        Block[] beamBlocks = LIGHTS.stream()
-                .filter(b -> b.fixture.beam != Fixture.Beam.NONE)
-                .toArray(Block[]::new);
         LIGHT_ENTITY = Registry.register(Registries.BLOCK_ENTITY_TYPE, new Identifier(ID, "light"),
-                FabricBlockEntityTypeBuilder.create(LightBlockEntity::new, beamBlocks).build());
+                FabricBlockEntityTypeBuilder.create(LightBlockEntity::new, LIGHTS.toArray(Block[]::new)).build());
 
         Registry.register(Registries.ITEM_GROUP, new Identifier(ID, "lights"), FabricItemGroup.builder()
                 .displayName(Text.translatable("itemGroup.ligxting"))

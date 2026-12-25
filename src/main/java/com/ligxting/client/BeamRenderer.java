@@ -35,13 +35,17 @@ public class BeamRenderer implements BlockEntityRenderer<LightBlockEntity> {
         int mode = state.get(LightBlock.MODE);
         int color = mode == 3
                 ? MathHelper.hsvToRgb(MathHelper.fractionalPart(Math.abs(time * 0.01f + phase * 0.1f)), 1f, 1f)
-                : LigxtingClient.rgb(state.get(LightBlock.COLOR));
+                : entity.customColor >= 0 ? entity.customColor : LigxtingClient.rgb(state.get(LightBlock.COLOR));
 
         matrices.push();
         matrices.translate(0.5, 0.5, 0.5);
         matrices.multiply(state.get(LightBlock.FACING).getRotationQuaternion());
 
-        Quaternionf move = new Quaternionf();
+        // The aim set from the desk; effects move around it.
+        Quaternionf aim = new Quaternionf()
+                .mul(RotationAxis.POSITIVE_Y.rotationDegrees(entity.panAt(time(world, tickDelta))))
+                .mul(RotationAxis.POSITIVE_Z.rotationDegrees(entity.tiltAt(time(world, tickDelta))));
+        Quaternionf move = new Quaternionf(aim);
         if (mode == 1 || mode == 3) {
             move.mul(RotationAxis.POSITIVE_Z.rotationDegrees(35f * MathHelper.sin(time * 0.05f + phase)));
         } else if (mode == 2) {
@@ -71,12 +75,16 @@ public class BeamRenderer implements BlockEntityRenderer<LightBlockEntity> {
             case STROBE -> {
                 // Two flashes a second, kept slow on purpose.
                 if (world.getTime() % 10 < 2) {
-                    beam(entity, matrices, out, color, new Quaternionf(), 0f, 5f, 0.45f, 2.5f, 0.45f);
+                    beam(entity, matrices, out, color, aim, 0f, 5f, 0.45f, 2.5f, 0.45f);
                 }
             }
             default -> { }
         }
         matrices.pop();
+    }
+
+    private static float time(World world, float tickDelta) {
+        return world.getTime() + tickDelta;
     }
 
     /** Draws one tapered beam that stops at the first block it hits. */

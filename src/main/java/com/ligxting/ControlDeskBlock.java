@@ -1,6 +1,9 @@
 package com.ligxting;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.BlockEntityProvider;
@@ -16,6 +19,7 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.DyeItem;
 import net.minecraft.item.ItemPlacementContext;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.loot.context.LootContextParameterSet;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
@@ -27,13 +31,17 @@ import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.GlobalPos;
 import net.minecraft.world.World;
 
-/** Controls every Ligxting light within 16 blocks (8 up and down). */
+/** Controls the lights that players have linked to it with a stick. */
 public class ControlDeskBlock extends Block implements BlockEntityProvider {
     public static final Identifier OPEN_PACKET = new Identifier(Ligxting.ID, "open_desk");
     public static final Identifier ACTION_PACKET = new Identifier(Ligxting.ID, "desk_action");
     public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3;
+    private static final int LINK_RANGE = 128;
+    /** Which desk each player is currently linking to. */
+    private static final Map<UUID, GlobalPos> SELECTED = new HashMap<>();
     public static final DirectionProperty FACING = Properties.HORIZONTAL_FACING;
 
     public ControlDeskBlock(Settings settings) {
@@ -55,6 +63,14 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
                               Hand hand, BlockHitResult hit) {
         if (hand != Hand.MAIN_HAND) return ActionResult.PASS;
         ItemStack stack = player.getStackInHand(hand);
+        if (stack.isOf(Items.STICK)) {
+            if (!world.isClient && world.getBlockEntity(pos) instanceof DeskBlockEntity desk) {
+                SELECTED.put(player.getUuid(), GlobalPos.create(world.getRegistryKey(), pos.toImmutable()));
+                player.sendMessage(Text.literal("Desk selected (" + desk.prune()
+                        + " linked). Now click lights with the stick."), true);
+            }
+            return ActionResult.success(world.isClient);
+        }
         if (!stack.isEmpty() && !(stack.getItem() instanceof DyeItem)) return ActionResult.PASS;
         if (world.isClient) return ActionResult.SUCCESS;
         if (!(world.getBlockEntity(pos) instanceof DeskBlockEntity desk)) return ActionResult.PASS;
@@ -74,6 +90,10 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
             BlockState light = world.getBlockState(p);
             if (stack.getItem() instanceof DyeItem dye) {
                 light = light.with(LightBlock.COLOR, dye.getColor());
+                if (world.getBlockEntity(p) instanceof LightBlockEntity entity) {
+                    entity.customColor = -1;
+                    entity.sync();
+                }
             } else {
                 light = light.with(LightBlock.MODE, mode);
             }
@@ -82,6 +102,25 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
         world.playSound(null, pos, SoundEvents.BLOCK_LEVER_CLICK, SoundCategory.BLOCKS, 0.5f, 0.8f);
         player.sendMessage(Text.literal("Desk updated " + lights.size() + " lights"), true);
         return ActionResult.SUCCESS;
+    }
+
+    /** A player clicked a light with a stick: link it to, or unlink it from, their desk. */
+    static void link(World world, BlockPos light, PlayerEntity player) {
+        GlobalPos selected = SELECTED.get(player.getUuid());
+        if (selected == null || !selected.getDimension().equals(world.getRegistryKey())
+                || !(world.getBlockEntity(selected.getPos()) instanceof DeskBlockEntity desk)) {
+            player.sendMessage(Text.literal("Click a control desk with the stick first"), true);
+            return;
+        }
+        if (!selected.getPos().isWithinDistance(light, LINK_RANGE)) {
+            player.sendMessage(Text.literal("Too far from the desk (max " + LINK_RANGE + " blocks)"), true);
+            return;
+        }
+        int number = desk.toggleLink(light);
+        String message = number > 0 ? "Linked as light " + number
+                : number == 0 ? "Unlinked (later numbers move down)" : "This desk is full";
+        world.playSound(null, light, SoundEvents.BLOCK_LEVER_CLICK, SoundCategory.BLOCKS, 0.3f, 1.6f);
+        player.sendMessage(Text.literal(message), true);
     }
 
     /** Handles the buttons of the programming screen. Called once at start-up. */

@@ -10,6 +10,7 @@ import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.DyeItem;
 import net.minecraft.item.ItemPlacementContext;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.loot.context.LootContextParameterSet;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
@@ -70,7 +71,16 @@ public class LightBlock extends Block implements BlockEntityProvider {
         ItemStack stack = player.getStackInHand(hand);
         BlockState next;
         String message;
+        // A stick links this light to the desk you clicked with it.
+        if (stack.isOf(Items.STICK)) {
+            if (!world.isClient) ControlDeskBlock.link(world, pos, player);
+            return ActionResult.success(world.isClient);
+        }
         if (stack.getItem() instanceof DyeItem dye) {
+            if (!world.isClient && world.getBlockEntity(pos) instanceof LightBlockEntity light) {
+                light.customColor = -1;
+                light.sync();
+            }
             next = state.with(COLOR, dye.getColor());
             message = "Colour: " + dye.getColor().getName().replace('_', ' ');
         } else if (!stack.isEmpty()) {
@@ -125,6 +135,6 @@ public class LightBlock extends Block implements BlockEntityProvider {
 
     @Override
     public BlockEntity createBlockEntity(BlockPos pos, BlockState state) {
-        return fixture.beam == Fixture.Beam.NONE ? null : new LightBlockEntity(pos, state);
+        return new LightBlockEntity(pos, state);
     }
 }

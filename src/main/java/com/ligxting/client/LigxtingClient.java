@@ -2,6 +2,7 @@ package com.ligxting.client;
 
 import com.ligxting.ControlDeskBlock;
 import com.ligxting.LightBlock;
+import com.ligxting.LightBlockEntity;
 import com.ligxting.Script;
 import com.ligxting.Ligxting;
 import net.fabricmc.api.ClientModInitializer;
@@ -39,6 +40,10 @@ public class LigxtingClient implements ClientModInitializer {
         for (LightBlock block : Ligxting.LIGHTS) {
             ColorProviderRegistry.BLOCK.register((state, world, pos, tint) -> {
                 int c = rgb(state.get(LightBlock.COLOR));
+                if (world != null && pos != null && world.getBlockEntity(pos) instanceof LightBlockEntity light
+                        && light.customColor >= 0) {
+                    c = light.customColor;
+                }
                 return state.get(LightBlock.LIT) ? c : dim(c);
             }, block);
             ColorProviderRegistry.ITEM.register((stack, tint) -> rgb(block.fixture.color), block);

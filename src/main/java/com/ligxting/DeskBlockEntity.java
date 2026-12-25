@@ -1,5 +1,6 @@
 package com.ligxting;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -15,11 +16,12 @@ import net.minecraft.util.math.BlockPos;
 public class DeskBlockEntity extends BlockEntity {
     private static final String EXAMPLE = """
             # My first show
+            # Lights are numbered in the order you link them
             all on
             all colour red
             wait 1
             all colour blue
-            moving_head effect sweep
+            1 aim 90 45
             wait 1
             loop
             """;
@@ -27,7 +29,7 @@ public class DeskBlockEntity extends BlockEntity {
     private String source = EXAMPLE;
     private boolean running;
     private List<Script.Step> steps = List.of();
-    private List<BlockPos> lights;
+    private final List<BlockPos> links = new ArrayList<>();
     private int next;
     private int delay;
 
@@ -60,7 +62,6 @@ public class DeskBlockEntity extends BlockEntity {
         steps = result.steps();
         next = 0;
         delay = 0;
-        lights = null;
         running = true;
         markDirty();
         return null;
@@ -71,11 +72,30 @@ public class DeskBlockEntity extends BlockEntity {
         markDirty();
     }
 
-    /** All lights within 16 blocks (8 up and down). */
+    /** Links the light, or unlinks it if already linked. Returns its number, 0 if unlinked, -1 if full. */
+    public int toggleLink(BlockPos light) {
+        markDirty();
+        if (links.remove(light)) return 0;
+        if (links.size() >= 256) return -1;
+        links.add(light.toImmutable());
+        return links.size();
+    }
+
+    /** Forgets lights that have been broken. Returns how many links are left. */
+    public int prune() {
+        links.removeIf(p -> isLoaded(p) && !(world.getBlockState(p).getBlock() instanceof LightBlock));
+        markDirty();
+        return links.size();
+    }
+
+    private boolean isLoaded(BlockPos p) {
+        return world.isChunkLoaded(p.getX() >> 4, p.getZ() >> 4);
+    }
+
+    /** Linked lights that exist and are loaded right now. */
     public List<BlockPos> findLights() {
-        return BlockPos.stream(pos.add(-16, -8, -16), pos.add(16, 8, 16))
-                .filter(p -> world.getBlockState(p).getBlock() instanceof LightBlock)
-                .map(BlockPos::toImmutable)
+        return links.stream()
+                .filter(p -> isLoaded(p) && world.getBlockState(p).getBlock() instanceof LightBlock)
                 .toList();
     }
 
@@ -84,7 +104,6 @@ public class DeskBlockEntity extends BlockEntity {
         // After a world reload the program starts again from the top.
         if (steps.isEmpty() && run() != null) return;
         if (delay > 0 && --delay > 0) return;
-        if (lights == null) lights = findLights();
 
         while (next < steps.size()) {
             Script.Step step = steps.get(next++);
@@ -95,7 +114,6 @@ public class DeskBlockEntity extends BlockEntity {
                 }
                 case LOOP -> {
                     next = 0;
-                    lights = null; // picks up newly placed lights
                     return;
                 }
                 default -> apply(step);
@@ -105,18 +123,53 @@ public class DeskBlockEntity extends BlockEntity {
     }
 
     private void apply(Script.Step step) {
-        for (BlockPos p : lights) {
+        for (int i = 0; i < links.size(); i++) {
+            BlockPos p = links.get(i);
+            if (!isLoaded(p)) continue;
             BlockState state = world.getBlockState(p);
             if (!(state.getBlock() instanceof LightBlock block)) continue;
-            if (!step.target().equals("all") && !step.target().equals(block.fixture.id)) continue;
-            BlockState changed = switch (step.action()) {
-                case POWER -> state.with(LightBlock.LIT, step.value() == 1);
-                case COLOR -> state.with(LightBlock.COLOR, DyeColor.values()[step.value()]);
-                case EFFECT -> state.with(LightBlock.MODE, step.value());
-                default -> state;
-            };
+            if (!matches(step.target(), i + 1, block.fixture.id)) continue;
+            if (!(world.getBlockEntity(p) instanceof LightBlockEntity light)) continue;
+
+            BlockState changed = state;
+            switch (step.action()) {
+                case POWER -> changed = state.with(LightBlock.LIT, step.value() == 1);
+                case COLOR -> {
+                    changed = stopRainbow(state.with(LightBlock.COLOR, DyeColor.values()[step.value()]));
+                    light.customColor = -1;
+                }
+                case RGB -> {
+                    changed = stopRainbow(state);
+                    light.customColor = step.value();
+                }
+                case EFFECT -> changed = state.with(LightBlock.MODE, step.value());
+                // Aiming switches the effect off so the light points exactly where asked.
+                case PAN -> {
+                    light.pan = step.value();
+                    changed = state.with(LightBlock.MODE, 0);
+                }
+                case TILT -> {
+                    light.tilt = step.value();
+                    changed = state.with(LightBlock.MODE, 0);
+                }
+                case MOVE -> light.moveTicks = step.value();
+                default -> { }
+            }
             if (changed != state) world.setBlockState(p, changed, Block.NOTIFY_LISTENERS);
+            light.sync();
         }
+    }
+
+    private static BlockState stopRainbow(BlockState state) {
+        return state.get(LightBlock.MODE) == 3 ? state.with(LightBlock.MODE, 0) : state;
+    }
+
+    /** A target is "all", a light type, a number such as "3" or a range such as "1-4". */
+    private static boolean matches(String target, int number, String type) {
+        if (target.equals("all") || target.equals(type)) return true;
+        if (!Character.isDigit(target.charAt(0))) return false;
+        String[] range = target.split("-");
+        return number >= Integer.parseInt(range[0]) && number <= Integer.parseInt(range[range.length - 1]);
     }
 
     @Override
@@ -125,6 +178,8 @@ public class DeskBlockEntity extends BlockEntity {
         if (nbt.contains("source")) source = nbt.getString("source");
         running = nbt.getBoolean("running");
         steps = List.of();
+        links.clear();
+        for (long link : nbt.getLongArray("links")) links.add(BlockPos.fromLong(link));
     }
 
     @Override
@@ -132,5 +187,6 @@ public class DeskBlockEntity extends BlockEntity {
         super.writeNbt(nbt);
         nbt.putString("source", source);
         nbt.putBoolean("running", running);
+        nbt.putLongArray("links", links.stream().mapToLong(BlockPos::asLong).toArray());
     }
 }
