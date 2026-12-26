@@ -7,7 +7,13 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.network.PacketByteBuf;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.DyeColor;
 import net.minecraft.util.math.BlockPos;
@@ -32,6 +38,13 @@ public class DeskBlockEntity extends BlockEntity {
     private final List<BlockPos> links = new ArrayList<>();
     private int next;
     private int delay;
+    private final List<BlockPos> speakers = new ArrayList<>();
+    private String songId = "";
+    private String songName = "";
+    private int songTicks;
+    private int elapsed;
+    private int age;
+    private boolean powered;
 
     public DeskBlockEntity(BlockPos pos, BlockState state) {
         super(Ligxting.DESK_ENTITY, pos, state);
@@ -62,8 +75,10 @@ public class DeskBlockEntity extends BlockEntity {
         steps = result.steps();
         next = 0;
         delay = 0;
+        elapsed = 0;
         running = true;
         markDirty();
+        broadcast();
         return null;
     }
 
@@ -78,8 +93,66 @@ public class DeskBlockEntity extends BlockEntity {
     }
 
     public void stop() {
+        boolean wasRunning = running;
         running = false;
         markDirty();
+        if (wasRunning) broadcast();
+    }
+
+    /** Used by the remote and by redstone. Returns a message for the player. */
+    public String toggleShow() {
+        if (running) {
+            stop();
+            return "Show stopped";
+        }
+        String error = run();
+        return error != null ? error : "Show started";
+    }
+
+    /** A new redstone pulse starts the show, or stops it if it is playing. */
+    public void redstone(boolean now) {
+        if (now == powered) return;
+        powered = now;
+        markDirty();
+        if (now) toggleShow();
+    }
+
+    public String getSongId() {
+        return songId;
+    }
+
+    public void setSong(String id, String name, int ticks) {
+        stop();
+        songId = id;
+        songName = name;
+        songTicks = ticks;
+        markDirty();
+        broadcast();
+    }
+
+    public int toggleSpeaker(BlockPos speaker) {
+        markDirty();
+        if (speakers.remove(speaker)) return 0;
+        if (speakers.size() >= 8) return -1;
+        speakers.add(speaker.toImmutable());
+        return speakers.size();
+    }
+
+    /** Tells nearby players what should be playing, where, and how far in it is. */
+    private void broadcast() {
+        if (!(world instanceof ServerWorld server) || songId.isEmpty()) return;
+        speakers.removeIf(p -> isLoaded(p) && !(world.getBlockState(p).getBlock() instanceof SpeakerBlock));
+        List<BlockPos> outputs = speakers.isEmpty() ? List.of(pos) : speakers;
+        for (ServerPlayerEntity player : PlayerLookup.around(server, pos.toCenterPos(), 192)) {
+            PacketByteBuf buf = PacketByteBufs.create();
+            buf.writeBlockPos(pos);
+            buf.writeString(songId);
+            buf.writeString(songName);
+            buf.writeVarInt(running ? elapsed + 1 : 0); // 0 means not playing
+            buf.writeVarInt(outputs.size());
+            outputs.forEach(buf::writeBlockPos);
+            ServerPlayNetworking.send(player, MusicNet.SYNC, buf);
+        }
     }
 
     /** Links the light, or unlinks it if already linked. Returns its number, 0 if unlinked, -1 if full. */
@@ -110,9 +183,16 @@ public class DeskBlockEntity extends BlockEntity {
     }
 
     public void tick() {
+        if (++age % 10 == 0) broadcast();
         if (!running) return;
         // After a world reload the program starts again from the top.
         if (steps.isEmpty() && run() != null) return;
+        // With music the show lasts as long as the song does.
+        if (!songId.isEmpty() && elapsed >= songTicks) {
+            stop();
+            return;
+        }
+        elapsed++;
         if (delay > 0 && --delay > 0) return;
 
         while (next < steps.size()) {
@@ -129,7 +209,7 @@ public class DeskBlockEntity extends BlockEntity {
                 default -> apply(step);
             }
         }
-        stop();
+        if (songId.isEmpty()) stop();
     }
 
     private void apply(Script.Step step) {
@@ -190,6 +270,12 @@ public class DeskBlockEntity extends BlockEntity {
         if (nbt.contains("source")) source = nbt.getString("source");
         running = nbt.getBoolean("running");
         steps = List.of();
+        songId = nbt.getString("song");
+        songName = nbt.getString("songName");
+        songTicks = nbt.getInt("songTicks");
+        powered = nbt.getBoolean("powered");
+        speakers.clear();
+        for (long speaker : nbt.getLongArray("speakers")) speakers.add(BlockPos.fromLong(speaker));
         links.clear();
         for (long link : nbt.getLongArray("links")) links.add(BlockPos.fromLong(link));
     }
@@ -198,6 +284,11 @@ public class DeskBlockEntity extends BlockEntity {
     protected void writeNbt(NbtCompound nbt) {
         super.writeNbt(nbt);
         nbt.putString("source", source);
+        nbt.putString("song", songId);
+        nbt.putString("songName", songName);
+        nbt.putInt("songTicks", songTicks);
+        nbt.putBoolean("powered", powered);
+        nbt.putLongArray("speakers", speakers.stream().mapToLong(BlockPos::asLong).toArray());
         nbt.putBoolean("running", running);
         nbt.putLongArray("links", links.stream().mapToLong(BlockPos::asLong).toArray());
     }

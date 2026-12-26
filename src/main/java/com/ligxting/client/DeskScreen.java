@@ -3,6 +3,7 @@ package com.ligxting.client;
 import com.ligxting.ControlDeskBlock;
 import com.ligxting.DeskBlockEntity;
 import com.ligxting.Script;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -45,6 +46,11 @@ public class DeskScreen extends Screen {
         addDrawableChild(editor);
         setInitialFocus(editor);
 
+        addDrawableChild(ButtonWidget.builder(Text.literal("No music"), b -> {
+            send(ControlDeskBlock.REMOVE_SONG);
+            MusicClient.forget(pos);
+        }).dimensions(x + w - 60, 2, 60, 18).build());
+
         String[] labels = {"Run", "Stop", "Save", "All on/off"};
         int[] actions = {ControlDeskBlock.RUN, ControlDeskBlock.STOP,
                 ControlDeskBlock.SAVE, ControlDeskBlock.TOGGLE};
@@ -75,6 +81,7 @@ public class DeskScreen extends Screen {
             case ControlDeskBlock.RUN -> "Running";
             case ControlDeskBlock.STOP -> "Stopped";
             case ControlDeskBlock.SAVE -> "Saved";
+            case ControlDeskBlock.REMOVE_SONG -> "Music removed";
             default -> "Lights switched";
         };
     }
@@ -82,8 +89,14 @@ public class DeskScreen extends Screen {
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         super.render(context, mouseX, mouseY, delta);
-        context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 8, 0xFFFFFF);
+        context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 3, 0xFFFFFF);
+        context.drawCenteredTextWithShadow(textRenderer, MusicClient.describe(pos), width / 2, 13, 0x7FE0FF);
         context.drawCenteredTextWithShadow(textRenderer, status, width / 2, height - 18, 0xFFE62B);
+    }
+
+    @Override
+    public void filesDragged(List<Path> paths) {
+        if (!paths.isEmpty()) MusicClient.upload(pos, paths.get(0));
     }
 
     @Override
@@ -454,6 +467,7 @@ class JoystickScreen extends Screen {
         context.fill(left - 4, top - 4, left + panel + 4, height, 0xC0101018);
         context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 6, 0xFFFFFF);
         context.drawCenteredTextWithShadow(textRenderer, status, width / 2, 18, 0xFFE62B);
+        context.drawCenteredTextWithShadow(textRenderer, MusicClient.describe(pos), width / 2, 30, 0x7FE0FF);
 
         int visible = visibleBoxes();
         int first = firstBox();
@@ -564,6 +578,11 @@ class JoystickScreen extends Screen {
             previewDue = false;
             send(ControlDeskBlock.PREVIEW, String.join("\n", commands(0.1)));
         }
+    }
+
+    @Override
+    public void filesDragged(List<Path> paths) {
+        if (!paths.isEmpty()) MusicClient.upload(pos, paths.get(0));
     }
 
     @Override

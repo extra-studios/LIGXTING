@@ -53,6 +53,10 @@ public class Ligxting implements ModInitializer {
         DESK_ENTITY = Registry.register(Registries.BLOCK_ENTITY_TYPE, new Identifier(ID, "desk"),
                 FabricBlockEntityTypeBuilder.create(DeskBlockEntity::new, desk).build());
         ControlDeskBlock.registerPackets();
+        MusicNet.register();
+        register("speaker", new SpeakerBlock(settings()));
+        Item remote = Registry.register(Registries.ITEM, new Identifier(ID, "show_remote"),
+                new ShowRemoteItem(new Item.Settings().maxCount(1)));
         TRUSS = register("truss", new Block(settings()) {
             @Override
             public List<ItemStack> getDroppedStacks(BlockState state, LootContextParameterSet.Builder builder) {
@@ -77,7 +81,10 @@ public class Ligxting implements ModInitializer {
         Registry.register(Registries.ITEM_GROUP, new Identifier(ID, "lights"), FabricItemGroup.builder()
                 .displayName(Text.translatable("itemGroup.ligxting"))
                 .icon(() -> new ItemStack(ALL.get(0)))
-                .entries((context, entries) -> ALL.forEach(entries::add))
+                .entries((context, entries) -> {
+                    ALL.forEach(entries::add);
+                    entries.add(remote);
+                })
                 .build());
     }
 }

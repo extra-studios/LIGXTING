@@ -1,0 +1,1 @@
+{"variants": {"facing=north": {"model": "ligxting:block/speaker", "y": 0}, "facing=east": {"model": "ligxting:block/speaker", "y": 90}, "facing=south": {"model": "ligxting:block/speaker", "y": 180}, "facing=west": {"model": "ligxting:block/speaker", "y": 270}}}
