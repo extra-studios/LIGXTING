@@ -4,6 +4,7 @@ import com.ligxting.ControlDeskBlock;
 import com.ligxting.LightBlock;
 import com.ligxting.LightBlockEntity;
 import com.ligxting.Script;
+import com.ligxting.SpeakerBlock;
 import com.ligxting.Ligxting;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
@@ -39,6 +40,11 @@ public class LigxtingClient implements ClientModInitializer {
             client.execute(() -> client.setScreen(new DeskScreen(pos, source, lights)));
         });
         MusicClient.register();
+        ClientPlayNetworking.registerGlobalReceiver(SpeakerBlock.OPEN_DIAL, (client, handler, buf, sender) -> {
+            BlockPos pos = buf.readBlockPos();
+            int volume = buf.readVarInt();
+            client.execute(() -> client.setScreen(new DialScreen(pos, volume)));
+        });
         for (LightBlock block : Ligxting.LIGHTS) {
             ColorProviderRegistry.BLOCK.register((state, world, pos, tint) -> {
                 int c = rgb(state.get(LightBlock.COLOR));

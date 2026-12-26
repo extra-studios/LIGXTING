@@ -28,6 +28,7 @@ public class Ligxting implements ModInitializer {
     public static final List<LightBlock> LIGHTS = new ArrayList<>();
     private static final List<Block> ALL = new ArrayList<>();
     public static Block TRUSS;
+    public static Item HEADPHONES;
     public static BlockEntityType<LightBlockEntity> LIGHT_ENTITY;
     public static BlockEntityType<DeskBlockEntity> DESK_ENTITY;
 
@@ -54,6 +55,9 @@ public class Ligxting implements ModInitializer {
                 FabricBlockEntityTypeBuilder.create(DeskBlockEntity::new, desk).build());
         ControlDeskBlock.registerPackets();
         MusicNet.register();
+        SpeakerBlock.registerPackets();
+        HEADPHONES = Registry.register(Registries.ITEM, new Identifier(ID, "headphones"),
+                new HeadphonesItem(new Item.Settings().maxCount(1)));
         register("speaker", new SpeakerBlock(settings()));
         Item remote = Registry.register(Registries.ITEM, new Identifier(ID, "show_remote"),
                 new ShowRemoteItem(new Item.Settings().maxCount(1)));
@@ -84,6 +88,7 @@ public class Ligxting implements ModInitializer {
                 .entries((context, entries) -> {
                     ALL.forEach(entries::add);
                     entries.add(remote);
+                    entries.add(HEADPHONES);
                 })
                 .build());
     }

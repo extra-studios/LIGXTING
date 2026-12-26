@@ -3,6 +3,8 @@ package com.ligxting.client;
 import com.ligxting.ControlDeskBlock;
 import com.ligxting.DeskBlockEntity;
 import com.ligxting.Script;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -10,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
@@ -164,6 +167,10 @@ class JoystickScreen extends Screen {
     private double bpm = 120;
     private final List<Long> taps = new ArrayList<>();
     private TextFieldWidget tempo;
+    private static final Path AUTOSAVE_FILE =
+            FabricLoader.getInstance().getConfigDir().resolve("ligxting-autosave.txt");
+    private static boolean autosave = Files.exists(AUTOSAVE_FILE); // off until you switch it on
+    private boolean saveDue;
 
     private int dragging;
     private boolean previewDue;
@@ -357,6 +364,7 @@ class JoystickScreen extends Screen {
     }
 
     private void addStep() {
+        saveDue = false;
         if (write().length() > Script.MAX_LENGTH - 300) {
             status = "The show is full";
             return;
@@ -386,6 +394,7 @@ class JoystickScreen extends Screen {
 
     private void deleteStep() {
         if (cues.isEmpty()) return;
+        saveDue = false;
         Cue removed = cues.remove(selected);
         List<String> comments = removed.lines.stream().filter(line -> line.trim().startsWith("#")).toList();
         if (selected < cues.size()) cues.get(selected).lines.addAll(0, comments);
@@ -399,6 +408,7 @@ class JoystickScreen extends Screen {
     /** Shows the whole look of the selected step on the real lights. */
     private void select(int index) {
         if (cues.isEmpty()) return;
+        flush();
         selected = MathHelper.clamp(index, 0, cues.size() - 1);
         load();
         List<String> scene = new ArrayList<>();
@@ -429,6 +439,7 @@ class JoystickScreen extends Screen {
 
     /** Rewrites every wait and fade into the other unit. Beats are rounded to quarter beats. */
     private void switchUnits() {
+        flush();
         boolean toBeats = !beats;
         double factor = toBeats ? bpm / 60 : 60 / bpm;
         for (Cue cue : cues) {
@@ -479,6 +490,37 @@ class JoystickScreen extends Screen {
         tempo.setText(number(Math.round(60000.0 * (taps.size() - 1) / Math.max(1, span))));
     }
 
+    // ---- autosave ----
+
+    /** Call after anything that edits the look of the selected step. */
+    private void edited() {
+        if (autosave) saveDue = true;
+    }
+
+    private void flush() {
+        if (!saveDue) return;
+        saveDue = false;
+        updateStep();
+    }
+
+    private void toggleAutosave() {
+        autosave = !autosave;
+        saveDue = false;
+        try {
+            if (autosave) Files.writeString(AUTOSAVE_FILE, "on");
+            else Files.deleteIfExists(AUTOSAVE_FILE);
+        } catch (IOException ignored) {
+            // The choice still applies until the game is closed.
+        }
+        status = autosave ? "Autosave on: edits change the selected step" : "Autosave off: press Update to save";
+        clearAndInit();
+    }
+
+    @Override
+    public void removed() {
+        flush();
+    }
+
     // ---- screen ----
 
     private void button(String label, int x, int y, int w, Runnable action) {
@@ -494,6 +536,7 @@ class JoystickScreen extends Screen {
     }
 
     private void changeLight(int by) {
+        flush();
         light = Math.floorMod(light + by, lights + 1);
         load();
         clearAndInit();
@@ -518,6 +561,8 @@ class JoystickScreen extends Screen {
         addDrawableChild(tempo);
         button("Tap", mid + 58, 42, 40, this::tap);
 
+        button(autosave ? "Autosave: on" : "Autosave: off", mid - 65, 62, 130, this::toggleAutosave);
+
         button("<", left, top, 14, () -> select(selected - 1));
         button(">", left + panel - 14, top, 14, () -> select(selected + 1));
 
@@ -528,20 +573,24 @@ class JoystickScreen extends Screen {
         button(colour == null ? "Colour: keep" : colour.replace('_', ' '), x, top + 46, half - 1, () -> {
             int i = Arrays.asList(COLOURS).indexOf(colour);
             colour = COLOURS[(i + 1) % COLOURS.length];
+            edited();
             previewDue = true;
             clearAndInit();
         });
         button("Power: " + (power == null ? "keep" : power), x + half, top + 46, half, () -> {
             power = power == null ? "on" : power.equals("on") ? "off" : null;
+            edited();
             previewDue = true;
             clearAndInit();
         });
         button("Wait " + number(wait) + (beats ? " beats" : "s"), x, top + 66, half - 1, () -> {
             wait = cycle(beats ? BEAT_WAITS : WAITS, wait);
+            edited();
             clearAndInit();
         });
         button("Fade " + number(fade) + (beats ? " beats" : "s"), x + half, top + 66, half, () -> {
             fade = cycle(beats ? BEAT_FADES : FADES, fade);
+            edited();
             clearAndInit();
         });
         button("Add", x, top + 86, third - 1, () -> {
@@ -556,12 +605,14 @@ class JoystickScreen extends Screen {
 
         int fifth = panel / 5;
         button("Play", left, top + 114, fifth - 1, () -> {
+            flush();
             String error = DeskBlockEntity.check(source).error();
             previewDue = false;
             if (error == null) send(ControlDeskBlock.RUN, source);
             status = error == null ? "Playing" : error;
         });
         button("Stop", left + fifth, top + 114, fifth - 1, () -> {
+            flush();
             send(ControlDeskBlock.STOP, source);
             status = "Stopped";
         });
@@ -574,10 +625,14 @@ class JoystickScreen extends Screen {
             pan = 0;
             tilt = 0;
             aimSet = true;
+            edited();
             previewDue = true;
         });
         button("Code", left + 4 * fifth, top + 114, fifth,
-                () -> client.setScreen(new DeskScreen(pos, source, lights)));
+                () -> {
+                    flush();
+                    client.setScreen(new DeskScreen(pos, source, lights));
+                });
     }
 
     /** No dimming, so you can watch the lights move behind the controls. */
@@ -656,6 +711,7 @@ class JoystickScreen extends Screen {
             beamSet = true;
         }
         previewDue = true;
+        edited();
     }
 
     @Override
@@ -696,6 +752,8 @@ class JoystickScreen extends Screen {
 
     @Override
     public void tick() {
+        // Wait for the stick to be let go before saving.
+        if (dragging == 0) flush();
         // At most ten previews a second while a stick is being dragged.
         if (++ticks % 2 == 0 && previewDue) {
             previewDue = false;

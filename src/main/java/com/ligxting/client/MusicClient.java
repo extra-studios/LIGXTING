@@ -1,6 +1,8 @@
 package com.ligxting.client;
 
+import com.ligxting.Ligxting;
 import com.ligxting.MusicNet;
+import com.ligxting.SpeakerBlock;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -27,7 +29,9 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.util.math.BlockPos;
@@ -65,6 +69,7 @@ public final class MusicClient {
 
     private static final class Playing {
         String id;
+        boolean headphones;
         int[] sources;
     }
 
@@ -338,10 +343,29 @@ public final class MusicClient {
             stop(entry.getKey());
             return true;
         });
-        DESKS.forEach((pos, desk) -> play(client, pos, desk));
+        boolean wearing = client.player != null
+                && client.player.getEquippedStack(EquipmentSlot.HEAD).isOf(Ligxting.HEADPHONES);
+        if (!wearing) {
+            DESKS.forEach((pos, desk) -> play(client, pos, desk, false));
+            return;
+        }
+        // With headphones on you hear only the nearest show that is playing, at full volume.
+        BlockPos nearest = null;
+        for (Map.Entry<BlockPos, Desk> entry : DESKS.entrySet()) {
+            Desk desk = entry.getValue();
+            if (desk.elapsed >= 0 && SONGS.containsKey(desk.id) && (nearest == null
+                    || client.player.squaredDistanceTo(entry.getKey().toCenterPos())
+                    < client.player.squaredDistanceTo(nearest.toCenterPos()))) {
+                nearest = entry.getKey();
+            }
+        }
+        for (Map.Entry<BlockPos, Desk> entry : DESKS.entrySet()) {
+            if (entry.getKey().equals(nearest)) play(client, nearest, entry.getValue(), true);
+            else stop(entry.getKey());
+        }
     }
 
-    private static void play(MinecraftClient client, BlockPos pos, Desk desk) {
+    private static void play(MinecraftClient client, BlockPos pos, Desk desk, boolean headphones) {
         Song song = SONGS.get(desk.id);
         double expected = (desk.elapsed + (now - desk.seen)) / 20.0;
         if (desk.elapsed < 0 || song == null || expected >= song.seconds()) {
@@ -350,18 +374,22 @@ public final class MusicClient {
         }
         Playing playing = PLAYING.get(pos);
         // With no speakers linked the music comes out of the desk itself.
-        List<Speaker> outputs = desk.speakers.isEmpty() ? List.of(new Speaker(pos, DEFAULT_RANGE)) : desk.speakers;
-        boolean restart = playing == null || !playing.id.equals(desk.id) || playing.sources.length != outputs.size();
+        List<Speaker> outputs = headphones || desk.speakers.isEmpty()
+                ? List.of(new Speaker(pos, DEFAULT_RANGE)) : desk.speakers;
+        boolean restart = playing == null || !playing.id.equals(desk.id) || playing.sources.length != outputs.size() || playing.headphones != headphones;
         if (restart) {
             stop(pos);
             playing = new Playing();
             playing.id = desk.id;
+            playing.headphones = headphones;
             playing.sources = new int[outputs.size()];
             for (int i = 0; i < playing.sources.length; i++) {
                 int source = AL10.alGenSources();
                 AL10.alSourcei(source, AL10.AL_BUFFER, song.buffer());
                 // Volume by distance is worked out below, so switch OpenAL's own fading off.
                 AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0f);
+                // Headphone sound stays with your head instead of sitting at a point in the world.
+                AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, headphones ? AL10.AL_TRUE : AL10.AL_FALSE);
                 playing.sources[i] = source;
             }
             PLAYING.put(pos, playing);
@@ -370,16 +398,25 @@ public final class MusicClient {
         Vec3d ear = client.gameRenderer.getCamera().getPos();
         float volume = client.options.getSoundVolume(SoundCategory.MASTER)
                 * client.options.getSoundVolume(SoundCategory.RECORDS);
-        float[] gains = new float[playing.sources.length];
-        float total = 0;
-        for (int i = 0; i < gains.length; i++) {
-            Vec3d at = outputs.get(i).pos().toCenterPos();
-            gains[i] = (float) MathHelper.clamp(1 - ear.distanceTo(at) / outputs.get(i).range(), 0, 1);
-            total += gains[i];
-            AL10.alSource3f(playing.sources[i], AL10.AL_POSITION, (float) at.x, (float) at.y, (float) at.z);
-        }
-        for (int i = 0; i < gains.length; i++) {
-            AL10.alSourcef(playing.sources[i], AL10.AL_GAIN, volume * gains[i] / Math.max(1f, total));
+        if (headphones) {
+            AL10.alSource3f(playing.sources[0], AL10.AL_POSITION, 0f, 0f, 0f);
+            AL10.alSourcef(playing.sources[0], AL10.AL_GAIN, volume);
+        } else {
+            float[] gains = new float[playing.sources.length];
+            float total = 0;
+            for (int i = 0; i < gains.length; i++) {
+                Speaker speaker = outputs.get(i);
+                Vec3d at = speaker.pos().toCenterPos();
+                BlockState block = client.world.getBlockState(speaker.pos());
+                float dial = block.getBlock() instanceof SpeakerBlock ? block.get(SpeakerBlock.VOLUME) / 10f : 1f;
+                float near = (float) MathHelper.clamp(1 - ear.distanceTo(at) / speaker.range(), 0, 1);
+                gains[i] = near * dial;
+                total += near;
+                AL10.alSource3f(playing.sources[i], AL10.AL_POSITION, (float) at.x, (float) at.y, (float) at.z);
+            }
+            for (int i = 0; i < gains.length; i++) {
+                AL10.alSourcef(playing.sources[i], AL10.AL_GAIN, volume * gains[i] / Math.max(1f, total));
+            }
         }
 
         int first = playing.sources[0];
