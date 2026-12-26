@@ -63,7 +63,7 @@ public final class MusicNet {
     }
 
     private static DeskBlockEntity deskNear(ServerPlayerEntity player, BlockPos pos) {
-        if (player.isSpectator() || player.squaredDistanceTo(pos.toCenterPos()) > 64) return null;
+        if (!ControlDeskBlock.mayUse(player, pos)) return null;
         return player.getWorld().getBlockEntity(pos) instanceof DeskBlockEntity desk ? desk : null;
     }
 

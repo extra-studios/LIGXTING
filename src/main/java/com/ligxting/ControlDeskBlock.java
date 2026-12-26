@@ -42,6 +42,17 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
     private static final int LINK_RANGE = 128;
     /** Which desk each player is currently linking to. */
     private static final Map<UUID, GlobalPos> SELECTED = new HashMap<>();
+    /** The desk each player last opened, so they can walk away with its screen still up. */
+    private static final Map<UUID, GlobalPos> OPENED = new HashMap<>();
+
+    /** Next to any desk, or within 128 blocks of the one whose screen they opened. */
+    static boolean mayUse(PlayerEntity player, BlockPos pos) {
+        if (player.isSpectator()) return false;
+        double distance = player.squaredDistanceTo(pos.toCenterPos());
+        return distance <= 64 || (distance <= 128 * 128
+                && GlobalPos.create(player.getWorld().getRegistryKey(), pos).equals(OPENED.get(player.getUuid())));
+    }
+
     public static final DirectionProperty FACING = Properties.HORIZONTAL_FACING;
 
     public ControlDeskBlock(Settings settings) {
@@ -77,6 +88,7 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
 
         // Empty hand opens the programming screen.
         if (stack.isEmpty() && !player.isSneaking()) {
+            OPENED.put(player.getUuid(), GlobalPos.create(world.getRegistryKey(), pos.toImmutable()));
             PacketByteBuf buf = PacketByteBufs.create();
             buf.writeBlockPos(pos);
             buf.writeString(desk.getSource(), Script.MAX_LENGTH);
@@ -134,8 +146,7 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
             server.execute(() -> {
                 World world = player.getWorld();
                 // Only accept changes from a player standing at a real desk.
-                if (player.isSpectator() || player.squaredDistanceTo(pos.toCenterPos()) > 64
-                        || !(world.getBlockEntity(pos) instanceof DeskBlockEntity desk)) {
+                if (!mayUse(player, pos) || !(world.getBlockEntity(pos) instanceof DeskBlockEntity desk)) {
                     return;
                 }
                 // Joystick previews move the lights without changing the saved program.

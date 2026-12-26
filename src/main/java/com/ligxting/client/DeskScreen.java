@@ -18,6 +18,8 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.EditBoxWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.option.GameOptions;
+import net.minecraft.client.option.KeyBinding;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
@@ -171,6 +173,7 @@ class JoystickScreen extends Screen {
             FabricLoader.getInstance().getConfigDir().resolve("ligxting-autosave.txt");
     private static boolean autosave = Files.exists(AUTOSAVE_FILE); // off until you switch it on
     private boolean saveDue;
+    private boolean walking;
 
     private int dragging;
     private boolean previewDue;
@@ -490,6 +493,45 @@ class JoystickScreen extends Screen {
         tempo.setText(number(Math.round(60000.0 * (taps.size() - 1) / Math.max(1, span))));
     }
 
+    // ---- walking around with the screen open ----
+
+    private KeyBinding[] movementKeys() {
+        GameOptions o = client.options;
+        return new KeyBinding[] {o.forwardKey, o.backKey, o.leftKey, o.rightKey, o.jumpKey, o.sneakKey, o.sprintKey};
+    }
+
+    private boolean moveKey(int keyCode, int scanCode, boolean down) {
+        if (!walking) return false;
+        for (KeyBinding key : movementKeys()) {
+            if (key.matchesKey(keyCode, scanCode)) {
+                key.setPressed(down);
+                return true; // so that space does not also press a button
+            }
+        }
+        return false;
+    }
+
+    private void releaseKeys() {
+        for (KeyBinding key : movementKeys()) key.setPressed(false);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        return moveKey(keyCode, scanCode, true) || super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        return moveKey(keyCode, scanCode, false) || super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        // While walking, only numbers can be typed, so WASD stays out of the BPM box.
+        if (walking && !Character.isDigit(chr) && chr != '.') return true;
+        return super.charTyped(chr, modifiers);
+    }
+
     // ---- autosave ----
 
     /** Call after anything that edits the look of the selected step. */
@@ -519,6 +561,7 @@ class JoystickScreen extends Screen {
     @Override
     public void removed() {
         flush();
+        releaseKeys();
     }
 
     // ---- screen ----
@@ -561,7 +604,13 @@ class JoystickScreen extends Screen {
         addDrawableChild(tempo);
         button("Tap", mid + 58, 42, 40, this::tap);
 
-        button(autosave ? "Autosave: on" : "Autosave: off", mid - 65, 62, 130, this::toggleAutosave);
+        button(autosave ? "Autosave: on" : "Autosave: off", mid - 130, 62, 128, this::toggleAutosave);
+        button(walking ? "Walk: on" : "Walk: off", mid + 2, 62, 128, () -> {
+            walking = !walking;
+            releaseKeys();
+            status = walking ? "Move as normal. Hold right click and drag to look. Esc closes." : "";
+            clearAndInit();
+        });
 
         button("<", left, top, 14, () -> select(selected - 1));
         button(">", left + panel - 14, top, 14, () -> select(selected + 1));
@@ -716,6 +765,7 @@ class JoystickScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (walking && button == 1) return true; // the start of a look-around drag
         if (button == 0 && mouseY >= top + 26 && mouseY < top + 26 + STICK) {
             if (mouseX >= left && mouseX < left + STICK) dragging = 1;
             else if (mouseX >= left + panel - STICK && mouseX < left + panel) dragging = 2;
@@ -737,6 +787,10 @@ class JoystickScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (walking && button == 1 && client.player != null) {
+            client.player.changeLookDirection(deltaX * 8, deltaY * 8);
+            return true;
+        }
         if (dragging != 0) {
             drag(mouseX, mouseY);
             return true;
