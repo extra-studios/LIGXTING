@@ -38,7 +38,7 @@ import net.minecraft.world.World;
 public class ControlDeskBlock extends Block implements BlockEntityProvider {
     public static final Identifier OPEN_PACKET = new Identifier(Ligxting.ID, "open_desk");
     public static final Identifier ACTION_PACKET = new Identifier(Ligxting.ID, "desk_action");
-    public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3, PREVIEW = 4;
+    public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3, PREVIEW = 4, REMOVE_SONG = 5;
     private static final int LINK_RANGE = 128;
     /** Which desk each player is currently linking to. */
     private static final Map<UUID, GlobalPos> SELECTED = new HashMap<>();
@@ -117,8 +117,9 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
             player.sendMessage(Text.literal("Too far from the desk (max " + LINK_RANGE + " blocks)"), true);
             return;
         }
-        int number = desk.toggleLink(light);
-        String message = number > 0 ? "Linked as light " + number
+        boolean speaker = world.getBlockState(light).getBlock() instanceof SpeakerBlock;
+        int number = speaker ? desk.toggleSpeaker(light) : desk.toggleLink(light);
+        String message = number > 0 ? "Linked as " + (speaker ? "speaker " : "light ") + number
                 : number == 0 ? "Unlinked (later numbers move down)" : "This desk is full";
         world.playSound(null, light, SoundEvents.BLOCK_LEVER_CLICK, SoundCategory.BLOCKS, 0.3f, 1.6f);
         player.sendMessage(Text.literal(message), true);
@@ -142,6 +143,10 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
                     desk.preview(source);
                     return;
                 }
+                if (action == REMOVE_SONG) {
+                    desk.setSong("", "", 0);
+                    return;
+                }
                 desk.setSource(source);
                 if (action == RUN) {
                     String error = desk.run();
@@ -160,6 +165,14 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
                 }
             });
         });
+    }
+
+    @Override
+    public void neighborUpdate(BlockState state, World world, BlockPos pos, Block source,
+                               BlockPos sourcePos, boolean notify) {
+        if (!world.isClient && world.getBlockEntity(pos) instanceof DeskBlockEntity desk) {
+            desk.redstone(world.isReceivingRedstonePower(pos));
+        }
     }
 
     @Override

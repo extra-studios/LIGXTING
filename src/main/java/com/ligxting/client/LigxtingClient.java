@@ -38,6 +38,7 @@ public class LigxtingClient implements ClientModInitializer {
             int lights = buf.readVarInt();
             client.execute(() -> client.setScreen(new DeskScreen(pos, source, lights)));
         });
+        MusicClient.register();
         for (LightBlock block : Ligxting.LIGHTS) {
             ColorProviderRegistry.BLOCK.register((state, world, pos, tint) -> {
                 int c = rgb(state.get(LightBlock.COLOR));
