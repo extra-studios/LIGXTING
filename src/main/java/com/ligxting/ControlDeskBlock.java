@@ -38,7 +38,7 @@ import net.minecraft.world.World;
 public class ControlDeskBlock extends Block implements BlockEntityProvider {
     public static final Identifier OPEN_PACKET = new Identifier(Ligxting.ID, "open_desk");
     public static final Identifier ACTION_PACKET = new Identifier(Ligxting.ID, "desk_action");
-    public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3, PREVIEW = 4, REMOVE_SONG = 5;
+    public static final int SAVE = 0, RUN = 1, STOP = 2, TOGGLE = 3, PREVIEW = 4, REMOVE_SONG = 5, SPEAKER_RANGE = 6;
     private static final int LINK_RANGE = 128;
     /** Which desk each player is currently linking to. */
     private static final Map<UUID, GlobalPos> SELECTED = new HashMap<>();
@@ -141,6 +141,15 @@ public class ControlDeskBlock extends Block implements BlockEntityProvider {
                 // Joystick previews move the lights without changing the saved program.
                 if (action == PREVIEW) {
                     desk.preview(source);
+                    return;
+                }
+                if (action == SPEAKER_RANGE) {
+                    String[] parts = source.split(" ");
+                    try {
+                        desk.setRange(BlockPos.fromLong(Long.parseLong(parts[0])), Integer.parseInt(parts[1]));
+                    } catch (RuntimeException ignored) {
+                        // A malformed packet: ignore it.
+                    }
                     return;
                 }
                 if (action == REMOVE_SONG) {

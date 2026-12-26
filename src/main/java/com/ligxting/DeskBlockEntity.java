@@ -1,7 +1,9 @@
 package com.ligxting;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -37,7 +39,9 @@ public class DeskBlockEntity extends BlockEntity {
     private List<Script.Step> steps = List.of();
     private final List<BlockPos> links = new ArrayList<>();
     private int next;
-    private int delay;
+    /** When the next step is due, in ticks since the start. Fractions are kept so beats stay in time. */
+    private double due;
+    private final Map<BlockPos, Integer> ranges = new HashMap<>();
     private final List<BlockPos> speakers = new ArrayList<>();
     private String songId = "";
     private String songName = "";
@@ -74,7 +78,7 @@ public class DeskBlockEntity extends BlockEntity {
         }
         steps = result.steps();
         next = 0;
-        delay = 0;
+        due = 0;
         elapsed = 0;
         running = true;
         markDirty();
@@ -132,25 +136,38 @@ public class DeskBlockEntity extends BlockEntity {
 
     public int toggleSpeaker(BlockPos speaker) {
         markDirty();
-        if (speakers.remove(speaker)) return 0;
+        if (speakers.remove(speaker)) {
+            ranges.remove(speaker);
+            return 0;
+        }
         if (speakers.size() >= 8) return -1;
         speakers.add(speaker.toImmutable());
         return speakers.size();
     }
 
+    /** How far away a linked speaker can be heard, in blocks. */
+    public void setRange(BlockPos speaker, int range) {
+        if (!speakers.contains(speaker)) return;
+        ranges.put(speaker.toImmutable(), Math.max(4, Math.min(96, range)));
+        markDirty();
+        broadcast();
+    }
+
     /** Tells nearby players what should be playing, where, and how far in it is. */
     private void broadcast() {
-        if (!(world instanceof ServerWorld server) || songId.isEmpty()) return;
+        if (!(world instanceof ServerWorld server) || (songId.isEmpty() && speakers.isEmpty())) return;
         speakers.removeIf(p -> isLoaded(p) && !(world.getBlockState(p).getBlock() instanceof SpeakerBlock));
-        List<BlockPos> outputs = speakers.isEmpty() ? List.of(pos) : speakers;
-        for (ServerPlayerEntity player : PlayerLookup.around(server, pos.toCenterPos(), 192)) {
+        for (ServerPlayerEntity player : PlayerLookup.around(server, pos.toCenterPos(), 240)) {
             PacketByteBuf buf = PacketByteBufs.create();
             buf.writeBlockPos(pos);
             buf.writeString(songId);
             buf.writeString(songName);
             buf.writeVarInt(running ? elapsed + 1 : 0); // 0 means not playing
-            buf.writeVarInt(outputs.size());
-            outputs.forEach(buf::writeBlockPos);
+            buf.writeVarInt(speakers.size());
+            for (BlockPos speaker : speakers) {
+                buf.writeBlockPos(speaker);
+                buf.writeVarInt(ranges.getOrDefault(speaker, 48));
+            }
             ServerPlayNetworking.send(player, MusicNet.SYNC, buf);
         }
     }
@@ -193,18 +210,17 @@ public class DeskBlockEntity extends BlockEntity {
             return;
         }
         elapsed++;
-        if (delay > 0 && --delay > 0) return;
+        if (elapsed - 1 < due - 0.5) return;
 
         while (next < steps.size()) {
             Script.Step step = steps.get(next++);
             switch (step.action()) {
                 case WAIT -> {
-                    delay = step.value();
+                    due += step.value() / 50.0;
                     return;
                 }
                 case LOOP -> {
-                    next = 0;
-                    return;
+                    next = 0; // carry straight on, so a loop adds no extra tick
                 }
                 default -> apply(step);
             }
@@ -276,6 +292,9 @@ public class DeskBlockEntity extends BlockEntity {
         powered = nbt.getBoolean("powered");
         speakers.clear();
         for (long speaker : nbt.getLongArray("speakers")) speakers.add(BlockPos.fromLong(speaker));
+        ranges.clear();
+        int[] saved = nbt.getIntArray("ranges");
+        for (int i = 0; i < speakers.size() && i < saved.length; i++) ranges.put(speakers.get(i), saved[i]);
         links.clear();
         for (long link : nbt.getLongArray("links")) links.add(BlockPos.fromLong(link));
     }
@@ -288,6 +307,7 @@ public class DeskBlockEntity extends BlockEntity {
         nbt.putString("songName", songName);
         nbt.putInt("songTicks", songTicks);
         nbt.putBoolean("powered", powered);
+        nbt.putIntArray("ranges", speakers.stream().mapToInt(p -> ranges.getOrDefault(p, 48)).toArray());
         nbt.putLongArray("speakers", speakers.stream().mapToLong(BlockPos::asLong).toArray());
         nbt.putBoolean("running", running);
         nbt.putLongArray("links", links.stream().mapToLong(BlockPos::asLong).toArray());

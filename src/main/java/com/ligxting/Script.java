@@ -29,6 +29,7 @@ public final class Script {
         String[] lines = source.split("\n", -1);
         boolean waits = false;
         boolean looped = false;
+        double bpm = 0; // 0 until the script sets a tempo
 
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i].trim().toLowerCase(Locale.ROOT);
@@ -40,15 +41,15 @@ public final class Script {
                 if (!waits) return fail(i, "add a wait before loop");
                 steps.add(new Step(Action.LOOP, "", 0));
                 looped = true;
+            } else if (w[0].equals("bpm") && w.length == 2) {
+                bpm = w[1].matches("\\d{2,3}(\\.\\d{1,2})?") ? Double.parseDouble(w[1]) : 0;
+                if (bpm < 20 || bpm > 300) return fail(i, "bpm is 20 to 300");
             } else if (w[0].equals("wait") && w.length == 2) {
-                double seconds;
-                try {
-                    seconds = Double.parseDouble(w[1]);
-                } catch (NumberFormatException e) {
-                    return fail(i, "wait needs a number");
-                }
-                if (!(seconds >= 0.1 && seconds <= 3600)) return fail(i, "wait must be 0.1 to 3600");
-                steps.add(new Step(Action.WAIT, "", (int) Math.round(seconds * 20)));
+                if (w[1].endsWith("b") && bpm == 0) return fail(i, "add a bpm line before using beats");
+                double seconds = seconds(w[1], bpm);
+                if (!(seconds >= 0.05 && seconds <= 3600)) return fail(i, "wait must be 0.05 to 3600 seconds");
+                // Kept in milliseconds so that beats do not drift over a long song.
+                steps.add(new Step(Action.WAIT, "", (int) Math.round(seconds * 1000)));
                 waits = true;
             } else {
                 String target = w[0];
@@ -88,12 +89,8 @@ public final class Script {
                     if (blocks < 1 || blocks > 64) return fail(i, "length is 1 to 64 blocks");
                     steps.add(new Step(Action.LENGTH, target, blocks));
                 } else if (w.length == 3 && w[1].equals("move")) {
-                    double seconds;
-                    try {
-                        seconds = Double.parseDouble(w[2]);
-                    } catch (NumberFormatException e) {
-                        return fail(i, "move needs a number of seconds");
-                    }
+                    if (w[2].endsWith("b") && bpm == 0) return fail(i, "add a bpm line before using beats");
+                    double seconds = seconds(w[2], bpm);
                     if (!(seconds >= 0 && seconds <= 60)) return fail(i, "move must be 0 to 60");
                     steps.add(new Step(Action.MOVE, target, (int) Math.round(seconds * 20)));
                 } else if (w.length == 3 && w[1].equals("effect")) {
@@ -106,6 +103,17 @@ public final class Script {
             }
         }
         return new Result(steps, null);
+    }
+
+    /** "1.5" is seconds, "2b" is beats. Returns NaN if it is not a number. */
+    private static double seconds(String word, double bpm) {
+        boolean beats = word.endsWith("b");
+        try {
+            double value = Double.parseDouble(beats ? word.substring(0, word.length() - 1) : word);
+            return beats ? value * 60 / bpm : value;
+        } catch (NumberFormatException e) {
+            return Double.NaN;
+        }
     }
 
     /** A whole number of degrees from -limit to limit, or null. */

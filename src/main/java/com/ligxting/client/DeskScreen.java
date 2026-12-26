@@ -14,6 +14,7 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.EditBoxWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
@@ -57,7 +58,11 @@ public class DeskScreen extends Screen {
         addDrawableChild(ButtonWidget.builder(Text.literal("Joysticks and timeline"), b -> {
             send(ControlDeskBlock.SAVE);
             client.setScreen(new JoystickScreen(pos, source, lights));
-        }).dimensions(x, height - 68, w - 2, 20).build());
+        }).dimensions(x, height - 68, w / 2 - 2, 20).build());
+        addDrawableChild(ButtonWidget.builder(Text.literal("Speaker range"), b -> {
+            send(ControlDeskBlock.SAVE);
+            client.setScreen(new SpeakerScreen(this, pos));
+        }).dimensions(x + w / 2, height - 68, w / 2 - 2, 20).build());
         int bw = w / 4;
         for (int i = 0; i < 4; i++) {
             int action = actions[i];
@@ -111,6 +116,8 @@ class JoystickScreen extends Screen {
             "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"};
     private static final double[] WAITS = {0.5, 1, 2, 3, 5, 10};
     private static final double[] FADES = {0, 0.25, 0.5, 1, 2, 4, 8};
+    private static final double[] BEAT_WAITS = {0.5, 1, 2, 4, 8, 16};
+    private static final double[] BEAT_FADES = {0, 0.5, 1, 2, 4, 8};
     private static final int STICK = 64;
     private static final int BOX = 36;
 
@@ -124,14 +131,13 @@ class JoystickScreen extends Screen {
             this.waitLine = waitLine;
         }
 
-        double seconds() {
-            if (waitLine == null) return 0;
-            String[] w = words(waitLine);
-            try {
-                return Double.parseDouble(w[1]);
-            } catch (RuntimeException e) {
-                return 0;
-            }
+        /** The number on the wait line, in whichever unit it was written. */
+        double amount() {
+            return waitLine == null ? 0 : JoystickScreen.amount(words(waitLine));
+        }
+
+        boolean inBeats() {
+            return waitLine != null && waitLine.trim().toLowerCase(Locale.ROOT).endsWith("b");
         }
     }
 
@@ -154,6 +160,10 @@ class JoystickScreen extends Screen {
     private String power;
     private double wait = 1;
     private double fade = 1;
+    private boolean beats; // the script has a bpm line
+    private double bpm = 120;
+    private final List<Long> taps = new ArrayList<>();
+    private TextFieldWidget tempo;
 
     private int dragging;
     private boolean previewDue;
@@ -180,7 +190,32 @@ class JoystickScreen extends Screen {
 
     private static boolean isCommand(String line) {
         String t = line.trim();
-        return !t.isEmpty() && !t.startsWith("#");
+        return !t.isEmpty() && !t.startsWith("#") && !isBpm(line);
+    }
+
+    private static boolean isBpm(String line) {
+        String[] w = words(line);
+        return w.length == 2 && w[0].equals("bpm");
+    }
+
+    /** The last number of a "wait 4b" or "all move 2" line, without its unit. */
+    private static double amount(String[] w) {
+        try {
+            String word = w[w.length - 1];
+            return Double.parseDouble(word.endsWith("b") ? word.substring(0, word.length() - 1) : word);
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /** A cue's wait in the units the timeline is showing. */
+    private double shown(Cue cue) {
+        if (cue.inBeats() == beats) return cue.amount();
+        return beats ? cue.amount() * bpm / 60 : cue.amount() * 60 / bpm;
+    }
+
+    private String unit() {
+        return beats ? "b" : "";
     }
 
     // ---- code <-> timeline ----
@@ -189,6 +224,11 @@ class JoystickScreen extends Screen {
         List<String> current = new ArrayList<>();
         for (String line : source.split("\n", -1)) {
             String[] w = words(line);
+            if (!beats && isBpm(line) && amount(w) >= 20 && amount(w) <= 300) {
+                beats = true;
+                bpm = amount(w);
+                wait = 4;
+            }
             if (w[0].equals("wait")) {
                 cues.add(new Cue(current, line));
                 current = new ArrayList<>();
@@ -214,6 +254,16 @@ class JoystickScreen extends Screen {
             if (cue.waitLine != null) out.add(cue.waitLine);
         }
         out.addAll(tail);
+        if (beats) {
+            // The tempo has to come before the first beat that uses it.
+            for (int i = 0; i < out.size(); i++) {
+                if (isBpm(out.get(i))) {
+                    out.remove(i);
+                    break;
+                }
+            }
+            out.add(0, "bpm " + number(bpm));
+        }
         if (loop && !cues.isEmpty()) out.add("loop");
         return String.join("\n", out);
     }
@@ -226,11 +276,11 @@ class JoystickScreen extends Screen {
         return value == Math.rint(value) ? String.valueOf((int) value) : String.valueOf(value);
     }
 
-    private List<String> commands(double moveSeconds) {
+    private List<String> commands(String move) {
         String t = target();
         List<String> list = new ArrayList<>();
         if (aimSet) {
-            list.add(t + " move " + number(moveSeconds));
+            list.add(t + " move " + move);
             list.add(t + " aim " + pan + " " + tilt);
         }
         if (beamSet) {
@@ -279,7 +329,7 @@ class JoystickScreen extends Screen {
                             length = Integer.parseInt(w[2]);
                             beamSet = true;
                         }
-                        case "move" -> fade = Double.parseDouble(w[2]);
+                        case "move" -> fade = amount(w);
                         case "colour", "color" -> colour = w[2];
                         case "on", "off" -> power = w[1];
                         default -> { }
@@ -289,7 +339,7 @@ class JoystickScreen extends Screen {
                 }
             }
         }
-        if (selected < cues.size() && cues.get(selected).seconds() > 0) wait = cues.get(selected).seconds();
+        if (selected < cues.size() && shown(cues.get(selected)) > 0) wait = shown(cues.get(selected));
     }
 
     // ---- editing ----
@@ -313,7 +363,7 @@ class JoystickScreen extends Screen {
         }
         int at = cues.isEmpty() ? 0 : selected + 1;
         if (at > 0 && cues.get(at - 1).waitLine == null) cues.get(at - 1).waitLine = "wait 1";
-        cues.add(at, new Cue(new ArrayList<>(commands(fade)), "wait " + number(wait)));
+        cues.add(at, new Cue(new ArrayList<>(commands(number(fade) + unit())), "wait " + number(wait) + unit()));
         selected = at;
         commit("Added step " + (at + 1));
     }
@@ -329,8 +379,8 @@ class JoystickScreen extends Screen {
             return w.length > 1 && w[0].equals(target())
                     && w[1].matches("aim|pan|tilt|move|size|length|colour|color|on|off");
         });
-        cue.lines.addAll(commands(fade));
-        cue.waitLine = "wait " + number(wait);
+        cue.lines.addAll(commands(number(fade) + unit()));
+        cue.waitLine = "wait " + number(wait) + unit();
         commit("Updated step " + (selected + 1));
     }
 
@@ -352,6 +402,7 @@ class JoystickScreen extends Screen {
         selected = MathHelper.clamp(index, 0, cues.size() - 1);
         load();
         List<String> scene = new ArrayList<>();
+        if (beats) scene.add("bpm " + number(bpm));
         for (int i = 0; i <= selected; i++) {
             cues.get(i).lines.stream().filter(JoystickScreen::isCommand).forEach(scene::add);
         }
@@ -367,6 +418,65 @@ class JoystickScreen extends Screen {
         buf.writeByte(action);
         buf.writeString(text, Script.MAX_LENGTH);
         ClientPlayNetworking.send(ControlDeskBlock.ACTION_PACKET, buf);
+    }
+
+    // ---- tempo ----
+
+    private static double convert(double value, double factor, boolean toBeats) {
+        double result = value * factor;
+        return toBeats ? Math.max(0.25, Math.round(result * 4) / 4.0) : Math.max(0.1, Math.round(result * 100) / 100.0);
+    }
+
+    /** Rewrites every wait and fade into the other unit. Beats are rounded to quarter beats. */
+    private void switchUnits() {
+        boolean toBeats = !beats;
+        double factor = toBeats ? bpm / 60 : 60 / bpm;
+        for (Cue cue : cues) {
+            if (cue.waitLine != null && cue.inBeats() != toBeats) {
+                cue.waitLine = "wait " + number(convert(cue.amount(), factor, toBeats)) + (toBeats ? "b" : "");
+            }
+            for (int i = 0; i < cue.lines.size(); i++) {
+                String[] w = words(cue.lines.get(i));
+                if (w.length == 3 && w[1].equals("move") && w[2].endsWith("b") != toBeats && amount(w) > 0) {
+                    cue.lines.set(i, w[0] + " move " + number(convert(amount(w), factor, toBeats))
+                            + (toBeats ? "b" : ""));
+                }
+            }
+            if (!toBeats) cue.lines.removeIf(JoystickScreen::isBpm);
+        }
+        if (!toBeats) tail.removeIf(JoystickScreen::isBpm);
+        beats = toBeats;
+        wait = beats ? 4 : 1;
+        fade = 1;
+        load();
+        commit(beats ? "Timing in beats at " + number(bpm) + " BPM" : "Timing in seconds");
+        clearAndInit();
+    }
+
+    private void setTempo(String text) {
+        double value;
+        try {
+            value = Double.parseDouble(text);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (value < 20 || value > 300) return;
+        bpm = Math.round(value * 100) / 100.0;
+        if (beats) commit("Tempo " + number(bpm) + " BPM");
+    }
+
+    /** Press in time with the song: the tempo is worked out from the fourth press on. */
+    private void tap() {
+        long now = System.currentTimeMillis();
+        if (!taps.isEmpty() && now - taps.get(taps.size() - 1) > 2500) taps.clear();
+        taps.add(now);
+        if (taps.size() > 9) taps.remove(0);
+        if (taps.size() < 4) {
+            status = "Keep tapping...";
+            return;
+        }
+        long span = now - taps.get(0);
+        tempo.setText(number(Math.round(60000.0 * (taps.size() - 1) / Math.max(1, span))));
     }
 
     // ---- screen ----
@@ -399,6 +509,15 @@ class JoystickScreen extends Screen {
         int half = w / 2;
         int third = w / 3;
 
+        int mid = width / 2;
+        button(beats ? "Timing: BPM" : "Timing: Seconds", mid - 130, 42, 104, this::switchUnits);
+        tempo = new TextFieldWidget(textRenderer, mid - 2, 42, 54, 18, Text.literal("BPM"));
+        tempo.setMaxLength(6);
+        tempo.setText(number(bpm));
+        tempo.setChangedListener(this::setTempo);
+        addDrawableChild(tempo);
+        button("Tap", mid + 58, 42, 40, this::tap);
+
         button("<", left, top, 14, () -> select(selected - 1));
         button(">", left + panel - 14, top, 14, () -> select(selected + 1));
 
@@ -417,12 +536,12 @@ class JoystickScreen extends Screen {
             previewDue = true;
             clearAndInit();
         });
-        button("Wait " + number(wait) + "s", x, top + 66, half - 1, () -> {
-            wait = cycle(WAITS, wait);
+        button("Wait " + number(wait) + (beats ? " beats" : "s"), x, top + 66, half - 1, () -> {
+            wait = cycle(beats ? BEAT_WAITS : WAITS, wait);
             clearAndInit();
         });
-        button("Fade " + number(fade) + "s", x + half, top + 66, half, () -> {
-            fade = cycle(FADES, fade);
+        button("Fade " + number(fade) + (beats ? " beats" : "s"), x + half, top + 66, half, () -> {
+            fade = cycle(beats ? BEAT_FADES : FADES, fade);
             clearAndInit();
         });
         button("Add", x, top + 86, third - 1, () -> {
@@ -477,15 +596,19 @@ class JoystickScreen extends Screen {
                 int bx = left + 16 + (i - first) * BOX;
                 context.fill(bx, top, bx + BOX - 2, top + 22, i == selected ? 0xFF9B30FF : 0xFF3A3A48);
                 context.drawCenteredTextWithShadow(textRenderer, String.valueOf(i + 1), bx + 17, top + 2, 0xFFFFFF);
-                context.drawCenteredTextWithShadow(textRenderer,
-                        number(Math.round(time * 10) / 10.0) + "s", bx + 17, top + 12, 0xBBBBBB);
+                // Beats are shown as bar.beat, counting four beats to the bar.
+                String at = beats
+                        ? (int) (time / 4) + 1 + "." + number(Math.round((time % 4 + 1) * 100) / 100.0)
+                        : number(Math.round(time * 10) / 10.0) + "s";
+                context.drawCenteredTextWithShadow(textRenderer, at, bx + 17, top + 12, 0xBBBBBB);
             }
-            time += cues.get(i).seconds();
+            time += shown(cues.get(i));
         }
         if (cues.isEmpty()) {
             context.drawCenteredTextWithShadow(textRenderer, "Empty timeline: press Add", width / 2, top + 7, 0xBBBBBB);
         }
 
+        context.drawTextWithShadow(textRenderer, "BPM", width / 2 - 23, 47, 0xFFFFFF);
         int sy = top + 26;
         int right = left + panel - STICK;
         stick(context, left, sy, pan / 180.0, tilt / 135.0);
@@ -576,7 +699,7 @@ class JoystickScreen extends Screen {
         // At most ten previews a second while a stick is being dragged.
         if (++ticks % 2 == 0 && previewDue) {
             previewDue = false;
-            send(ControlDeskBlock.PREVIEW, String.join("\n", commands(0.1)));
+            send(ControlDeskBlock.PREVIEW, String.join("\n", commands("0.1")));
         }
     }
 

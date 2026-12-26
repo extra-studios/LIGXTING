@@ -42,7 +42,9 @@ import org.lwjgl.system.libc.LibCStdlib;
 
 /** Client side of the music: uploading, downloading, decoding and playing it from the speakers. */
 public final class MusicClient {
-    private static final double RANGE = 48;
+    private static final int DEFAULT_RANGE = 48;
+
+    public record Speaker(BlockPos pos, int range) { }
 
     private record Pcm(short[] samples, int rate) {
         double seconds() {
@@ -58,7 +60,7 @@ public final class MusicClient {
         int elapsed;
         long seen;
         boolean fresh;
-        List<BlockPos> speakers;
+        List<Speaker> speakers = List.of();
     }
 
     private static final class Playing {
@@ -93,8 +95,8 @@ public final class MusicClient {
             String name = buf.readString();
             int elapsed = buf.readVarInt() - 1;
             int count = buf.readVarInt();
-            List<BlockPos> speakers = new ArrayList<>();
-            for (int i = 0; i < count; i++) speakers.add(buf.readBlockPos());
+            List<Speaker> speakers = new ArrayList<>();
+            for (int i = 0; i < count; i++) speakers.add(new Speaker(buf.readBlockPos(), buf.readVarInt()));
             client.execute(() -> {
                 Desk desk = DESKS.computeIfAbsent(pos, p -> new Desk());
                 desk.id = id;
@@ -122,9 +124,23 @@ public final class MusicClient {
         if (outgoing != null) return "Uploading " + (100 * sent / outgoing.length) + "% (stay by the desk)";
         if (!notice.isEmpty()) return notice;
         Desk desk = DESKS.get(pos);
-        if (desk == null) return "Drop an MP3, OGG or WAV here";
+        if (desk == null || desk.id.isEmpty()) return "Drop an MP3, OGG or WAV here";
         if (FAILED.contains(desk.id)) return "Could not play " + desk.name;
         return (SONGS.containsKey(desk.id) ? "Music: " : "Loading: ") + desk.name;
+    }
+
+    /** The speakers linked to a desk, as last reported by the server. */
+    public static List<Speaker> speakers(BlockPos pos) {
+        Desk desk = DESKS.get(pos);
+        return desk == null ? List.of() : desk.speakers;
+    }
+
+    public static void setRange(BlockPos pos, int index, int range) {
+        Desk desk = DESKS.get(pos);
+        if (desk == null || index >= desk.speakers.size()) return;
+        List<Speaker> changed = new ArrayList<>(desk.speakers);
+        changed.set(index, new Speaker(changed.get(index).pos(), range));
+        desk.speakers = changed;
     }
 
     public static void forget(BlockPos pos) {
@@ -178,7 +194,7 @@ public final class MusicClient {
     // ---- downloading ----
 
     private static void request(BlockPos pos, String id) {
-        if (SONGS.containsKey(id) || FAILED.contains(id) || outgoing != null) return;
+        if (id.isEmpty() || SONGS.containsKey(id) || FAILED.contains(id) || outgoing != null) return;
         if (requested != null && now - requestedAt < 200) return;
         requested = id;
         requestedAt = now;
@@ -333,12 +349,14 @@ public final class MusicClient {
             return;
         }
         Playing playing = PLAYING.get(pos);
-        boolean restart = playing == null || !playing.id.equals(desk.id) || playing.sources.length != desk.speakers.size();
+        // With no speakers linked the music comes out of the desk itself.
+        List<Speaker> outputs = desk.speakers.isEmpty() ? List.of(new Speaker(pos, DEFAULT_RANGE)) : desk.speakers;
+        boolean restart = playing == null || !playing.id.equals(desk.id) || playing.sources.length != outputs.size();
         if (restart) {
             stop(pos);
             playing = new Playing();
             playing.id = desk.id;
-            playing.sources = new int[desk.speakers.size()];
+            playing.sources = new int[outputs.size()];
             for (int i = 0; i < playing.sources.length; i++) {
                 int source = AL10.alGenSources();
                 AL10.alSourcei(source, AL10.AL_BUFFER, song.buffer());
@@ -355,8 +373,8 @@ public final class MusicClient {
         float[] gains = new float[playing.sources.length];
         float total = 0;
         for (int i = 0; i < gains.length; i++) {
-            Vec3d at = desk.speakers.get(i).toCenterPos();
-            gains[i] = (float) MathHelper.clamp(1 - ear.distanceTo(at) / RANGE, 0, 1);
+            Vec3d at = outputs.get(i).pos().toCenterPos();
+            gains[i] = (float) MathHelper.clamp(1 - ear.distanceTo(at) / outputs.get(i).range(), 0, 1);
             total += gains[i];
             AL10.alSource3f(playing.sources[i], AL10.AL_POSITION, (float) at.x, (float) at.y, (float) at.z);
         }
